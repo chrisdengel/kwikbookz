@@ -3,7 +3,9 @@
 import * as React from "react";
 import { useAppData } from "@/components/AppDataContext";
 import { getAll } from "@/lib/db";
-import type { Transaction } from "@/lib/types";
+import type { Transaction, CpaNoteRow } from "@/lib/types";
+import { saveSettings } from "@/lib/seed";
+import { downloadCpaWorkbook, planCpaWorkbook, DEFAULT_NOTE_LABELS } from "@/lib/cpa-workbook";
 import {
   accountActivity, cashFlow, expenseByVendor, filterTransactions, profitAndLoss,
   projectProfitability, taxDocumentationReport, accountBalance, balanceSheetSnapshot,
@@ -13,10 +15,10 @@ import { Card, CardContent, Select, Label, Input, Badge } from "@/components/ui/
 import { Button } from "@/components/ui/button";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { downloadCSV, downloadXLSX } from "@/lib/export";
-import { Download, CheckCircle2, AlertTriangle } from "lucide-react";
+import { Download, CheckCircle2, AlertTriangle, FileSpreadsheet, Plus, X } from "lucide-react";
 
 const REPORT_TYPES = [
-  "Profit & Loss", "Expense by Category", "Expense by Vendor", "Account Activity",
+  "CPA Workbook", "Profit & Loss", "Expense by Category", "Expense by Vendor", "Account Activity",
   "Cash Flow", "Balance Sheet", "Chart of Accounts", "Trial Balance",
   "Project Profitability", "Tax Documentation Report",
 ] as const;
@@ -51,6 +53,7 @@ export default function ReportsPage() {
               {REPORT_TYPES.map((r) => <option key={r} value={r}>{r}</option>)}
             </Select>
           </div>
+          {reportType !== "CPA Workbook" && <>
           <div><Label>Start date</Label><Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} /></div>
           <div><Label>End date</Label><Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} /></div>
           <div>
@@ -60,9 +63,11 @@ export default function ReportsPage() {
               {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </Select>
           </div>
+          </>}
         </CardContent>
       </Card>
 
+      {reportType === "CPA Workbook" && <CpaWorkbookPanel txns={txns} />}
       {reportType === "Profit & Loss" && <PLReport txns={filtered} categories={categories} onExport={exportRows} />}
       {reportType === "Expense by Category" && <PLReport txns={filtered} categories={categories} onExport={exportRows} expenseOnly />}
       {reportType === "Expense by Vendor" && <VendorReport txns={filtered} vendors={vendors} onExport={exportRows} />}
@@ -391,6 +396,166 @@ function TrialBalanceReportView({
             {tb.excludedLoanProceedsCount > 0 && <>{tb.excludedLoanProceedsCount} loan-proceeds transaction(s) excluded — record the matching liability account entry manually if this causes an imbalance.</>}
           </div>
         )}
+      </CardContent>
+    </Card>
+  );
+}
+
+
+function CpaWorkbookPanel({ txns }: { txns: Transaction[] }) {
+  const { entities, accounts, categories, settings, refresh } = useAppData();
+  const years = React.useMemo(
+    () => [...new Set(txns.map((t) => t.date.slice(0, 4)).filter((y) => /^\d{4}$/.test(y)))].sort().reverse(),
+    [txns]
+  );
+  const [year, setYear] = React.useState("");
+  const [picked, setPicked] = React.useState<string[] | null>(null);
+  const [includeExtras, setIncludeExtras] = React.useState(true);
+  const [notes, setNotes] = React.useState<Record<string, CpaNoteRow[]>>({});
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+
+  const activeYear = year || years[0] || String(new Date().getFullYear());
+  const liveEntities = entities.filter((e) => !e.archived);
+  const selectedIds = picked ?? liveEntities.map((e) => e.id);
+  const selected = liveEntities.filter((e) => selectedIds.includes(e.id));
+
+  // load saved notes for the chosen year (or sensible blank rows)
+  React.useEffect(() => {
+    const next: Record<string, CpaNoteRow[]> = {};
+    for (const e of liveEntities) {
+      const saved = settings?.cpaNotes?.[`${e.id}:${activeYear}`];
+      next[e.id] = saved && saved.length > 0 ? saved : DEFAULT_NOTE_LABELS.map((label) => ({ label, value: "" }));
+    }
+    setNotes(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeYear, entities, settings?.cpaNotes]);
+
+  const input = React.useMemo(() => ({
+    year: Number(activeYear), entities: selected, accounts, categories, transactions: txns, notes, includeExtraColumns: includeExtras,
+  }), [activeYear, selected, accounts, categories, txns, notes, includeExtras]);
+  const plan = React.useMemo(() => planCpaWorkbook(input), [input]);
+
+  async function persistNotes() {
+    if (!settings) return;
+    const cpaNotes = { ...(settings.cpaNotes ?? {}) };
+    for (const e of liveEntities) cpaNotes[`${e.id}:${activeYear}`] = notes[e.id] ?? [];
+    await saveSettings({ ...settings, cpaNotes });
+    await refresh();
+  }
+
+  function setNote(entityId: string, idx: number, patch: Partial<CpaNoteRow>) {
+    setNotes((n) => ({ ...n, [entityId]: n[entityId].map((r, i) => (i === idx ? { ...r, ...patch } : r)) }));
+  }
+
+  async function handleDownload() {
+    setBusy(true);
+    setError(null);
+    try {
+      await persistNotes();
+      await downloadCpaWorkbook(input);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not build the workbook.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const accountTabs = plan.sheets.filter((s) => s.kind === "account").length;
+
+  return (
+    <Card>
+      <CardContent className="space-y-4 pt-4">
+        <div>
+          <div className="flex items-center gap-1.5 text-sm font-medium text-slate-700"><FileSpreadsheet size={15} /> CPA Workbook</div>
+          <p className="mt-1 text-xs text-slate-500">
+            One Excel file for your CPA: an Expense Summary per entity (every account&apos;s classes added together),
+            one tab per bank or card account with the original statement columns, and a Contributions &amp; Notes tab.
+            Totals are live formulas.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-end gap-4">
+          <div>
+            <Label>Tax year</Label>
+            <Select value={activeYear} onChange={(e) => setYear(e.target.value)} className="w-28">
+              {(years.length ? years : [activeYear]).map((y) => <option key={y} value={y}>{y}</option>)}
+            </Select>
+          </div>
+          <div>
+            <Label>Entities</Label>
+            <div className="flex flex-wrap gap-3 text-sm">
+              {liveEntities.map((e) => (
+                <label key={e.id} className="flex items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.includes(e.id)}
+                    onChange={(ev) => setPicked(ev.target.checked ? [...selectedIds, e.id] : selectedIds.filter((x) => x !== e.id))}
+                  />
+                  {e.name}
+                </label>
+              ))}
+              {liveEntities.length === 0 && <span className="text-slate-400">No entities yet.</span>}
+            </div>
+          </div>
+          <label className="flex items-center gap-1.5 pb-2 text-sm">
+            <input type="checkbox" checked={includeExtras} onChange={(e) => setIncludeExtras(e.target.checked)} />
+            Include imported extra columns (receipt details, addresses…)
+          </label>
+        </div>
+
+        {plan.sheets.length > 0 ? (
+          <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+            <div className="mb-1 font-medium text-slate-700">{plan.sheets.length} tabs · {accountTabs} account tab{accountTabs === 1 ? "" : "s"}</div>
+            <ul className="grid gap-x-6 gap-y-0.5 sm:grid-cols-2">
+              {plan.sheets.map((s) => (
+                <li key={s.name} className="truncate">
+                  {s.name}{s.kind === "account" ? <span className="text-slate-400"> · {s.rows} txns</span> : null}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : (
+          <div className="text-sm text-slate-400">No transactions in {activeYear} for the selected entities.</div>
+        )}
+
+        {plan.warnings.map((w) => (
+          <div key={w} className="flex items-start gap-1.5 text-xs text-amber-700"><AlertTriangle size={13} className="mt-0.5 shrink-0" /> {w}</div>
+        ))}
+
+        {selected.length > 0 && (
+          <div className="space-y-3">
+            <div className="text-sm font-medium text-slate-700">Notes for the CPA <span className="text-xs font-normal text-slate-400">(miles, square footage, anything else; saved per entity and year)</span></div>
+            {selected.map((e) => (
+              <div key={e.id} className="rounded-md border border-slate-200 p-3">
+                <div className="mb-2 text-xs font-medium text-slate-600">{e.name} · {activeYear}</div>
+                <div className="space-y-2">
+                  {(notes[e.id] ?? []).map((row, i) => (
+                    <div key={i} className="flex gap-2">
+                      <Input value={row.label} onChange={(ev) => setNote(e.id, i, { label: ev.target.value })} placeholder="Item" className="w-40 sm:w-52" />
+                      <Input value={row.value} onChange={(ev) => setNote(e.id, i, { value: ev.target.value })} placeholder="Value" />
+                      <button
+                        className="shrink-0 rounded p-1.5 text-slate-400 hover:bg-slate-100"
+                        aria-label="Remove row"
+                        onClick={() => setNotes((n) => ({ ...n, [e.id]: n[e.id].filter((_, j) => j !== i) }))}
+                      ><X size={14} /></button>
+                    </div>
+                  ))}
+                </div>
+                <Button size="sm" variant="ghost" className="mt-2" onClick={() => setNotes((n) => ({ ...n, [e.id]: [...(n[e.id] ?? []), { label: "", value: "" }] }))}>
+                  <Plus size={13} /> Add row
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="flex items-center gap-3">
+          <Button onClick={handleDownload} disabled={busy || plan.sheets.length === 0}>
+            <Download size={14} /> {busy ? "Building…" : `Download ${activeYear} CPA Workbook`}
+          </Button>
+          {error && <span className="text-sm text-red-600">{error}</span>}
+        </div>
       </CardContent>
     </Card>
   );

@@ -300,6 +300,16 @@ export default function HelpPage() {
             and a tax-documentation report showing deductible expenses missing a receipt. Every report can
             be filtered by date range, entity, and account, and exported to CSV or XLSX.
           </p>
+          <p>
+            <strong>CPA Workbook</strong> is the one to hand your accountant. Choose a tax year and the
+            entities to include, and it downloads a single Excel file: an <strong>Expense Summary</strong> per
+            entity (every account&apos;s classes added together, with income, expenses and net income),
+            one tab for each bank or card account showing the original statement columns plus your class,
+            and a <strong>Contributions &amp; Notes</strong> tab for member contributions and distributions,
+            miles, square footage and anything else you type in. Totals are live formulas, and a tie-out
+            row on each summary should read 0.00. Categorize everything first: anything left uncategorized
+            shows up as an &quot;Uncategorized&quot; line you&apos;ll want to clear.
+          </p>
         </Section>
 
         <Section id="search" icon={Search} title="Search">

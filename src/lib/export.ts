@@ -16,7 +16,7 @@ export function downloadXLSX(filename: string, rows: Record<string, unknown>[], 
   triggerDownload(blob, filename.endsWith(".xlsx") ? filename : `${filename}.xlsx`);
 }
 
-function triggerDownload(blob: Blob, filename: string) {
+export function triggerDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

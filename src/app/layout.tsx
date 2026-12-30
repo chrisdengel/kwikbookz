@@ -3,6 +3,7 @@ import "./globals.css";
 import { AppDataProvider } from "@/components/AppDataContext";
 import { AppShell } from "@/components/AppShell";
 import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
+import { Analytics } from "@vercel/analytics/next";
 
 export const metadata: Metadata = {
   title: "KwikBookz — local-first bookkeeping",
@@ -28,6 +29,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <AppDataProvider>
           <AppShell>{children}</AppShell>
         </AppDataProvider>
+        <Analytics />
       </body>
     </html>
   );

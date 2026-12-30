@@ -253,6 +253,13 @@ export interface AppSettings {
   lastBackupAt?: string;
   dedupeAmountTolerance: number; // dollars
   dedupeDateToleranceDays: number;
+  /** Free-form CPA notes (miles, square footage, etc.), keyed by `${entityId}:${year}`. Used by the CPA Workbook export. */
+  cpaNotes?: Record<string, CpaNoteRow[]>;
+}
+
+export interface CpaNoteRow {
+  label: string;
+  value: string;
 }
 
 export interface AuditEntry {
